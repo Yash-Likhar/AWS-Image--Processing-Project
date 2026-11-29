@@ -6,14 +6,17 @@ A serverless image processing application built using AWS, Terraform, Node.js, a
 
 ```mermaid
 flowchart TD
-    A[User uploads image] --> B[Amazon S3 - Original Bucket]
-    B -->|ObjectCreated event| C[Amazon SQS]
-    C --> D[AWS Lambda - Node.js + Sharp]
+    A[User uploads image] --> B[Original S3 Bucket]
+    B -->|S3 Event| C[SQS Main Queue]
+    C --> D[Lambda - Node.js + Sharp]
+
     D -->|Valid image| E[Image Optimization]
-    E --> F[Amazon S3 - Processed Bucket]
+    E --> F[Processed S3 Bucket]
+
     D -->|Invalid image| G[Rejected Folder]
-    G --> H[Amazon SNS Notification]
-    C --> I[Dead Letter Queue]
+    D -->|Publish notification| H[SNS Email]
+
+    C -->|Repeated failures| I[SQS DLQ]
     I --> J[CloudWatch Alarm]
     J --> H
 ```
@@ -55,14 +58,14 @@ The application uses an event-driven architecture:
 
 ## Image Processing Workflow
 
-### Supported image formats
+### Supported Image Formats
 
 - JPEG
 - PNG
 - WebP
 - HEIF / AVIF (supported through Sharp)
 
-### Image validation
+### Image Validation
 
 The application performs validation before processing:
 
@@ -71,7 +74,7 @@ The application performs validation before processing:
 - Checks image metadata and format
 - Rejects unsupported or corrupted files
 
-### Image transformations
+### Image Transformations
 
 For valid images, the application:
 
@@ -80,7 +83,7 @@ For valid images, the application:
 - Generates thumbnails within a maximum dimension of 300 × 300 pixels.
 - Uses Sharp compression settings to reduce image size.
 
-### Processed bucket structure
+### Processed Bucket Structure
 
 ```text
 Processed S3 Bucket
@@ -154,14 +157,14 @@ AWS-Image-Processing-Project/
 
 ## Deployment
 
-### 1. Clone the repository
+### 1. Clone the Repository
 
 ```bash
 git clone https://github.com/Yash-Likhar/AWS-Image--Processing-Project.git
 cd AWS-Image--Processing-Project
 ```
 
-### 2. Configure Terraform variables
+### 2. Configure Terraform Variables
 
 Navigate to the Terraform directory:
 
@@ -177,11 +180,13 @@ cp terraform.tfvars.example terraform.tfvars
 
 Update the values in `terraform.tfvars`, including your notification email address.
 
-### 3. Prepare the Lambda deployment package
+### 3. Prepare the Lambda Deployment Package
 
-Build the Lambda deployment ZIP using the project's Docker-based dependency packaging workflow.
+The Lambda application uses Node.js dependencies, including Sharp and AWS SDK packages.
 
-The ZIP must be available at the path configured in `lambda.tf` before deployment.
+Build the deployment ZIP using the Docker-based dependency packaging workflow. Ensure that the ZIP contains the application source, `package.json`, and the required `node_modules` directory.
+
+The deployment package must be available at the path configured in `lambda.tf` before deploying the infrastructure.
 
 ### 4. Initialize Terraform
 
@@ -189,19 +194,19 @@ The ZIP must be available at the path configured in `lambda.tf` before deploymen
 terraform init
 ```
 
-### 5. Validate the configuration
+### 5. Validate the Configuration
 
 ```bash
 terraform validate
 ```
 
-### 6. Review the infrastructure plan
+### 6. Review the Infrastructure Plan
 
 ```bash
 terraform plan
 ```
 
-### 7. Deploy the infrastructure
+### 7. Deploy the Infrastructure
 
 ```bash
 terraform apply
@@ -226,11 +231,30 @@ Review and approve the Terraform changes.
 - IAM permissions follow resource-specific access policies.
 - Terraform state files, local variables files, and generated deployment packages are excluded from Git.
 
-## Future Improvements
+## Project Status
+
+### Implemented
+
+- AWS infrastructure provisioned using Terraform.
+- S3 to SQS event-driven integration.
+- Node.js Lambda image processing using Sharp.
+- Image optimization and thumbnail generation.
+- Invalid file rejection and SNS email notifications.
+- SQS Dead Letter Queue configuration.
+- CloudWatch alarm for DLQ monitoring.
+- SNS email notification for DLQ alerts.
+
+### Planned
 
 - GitHub Actions pipeline for Terraform validation, planning, and deployment.
-- Automated infrastructure deployment using GitHub Actions and AWS OIDC.
+- AWS authentication through GitHub Actions OIDC.
 - Improved application testing and deployment automation.
+
+## Future Improvements
+
+- Automate infrastructure deployment using GitHub Actions.
+- Implement secure AWS authentication using OIDC.
+- Add automated testing for image validation and processing.
 
 ## Author
 
