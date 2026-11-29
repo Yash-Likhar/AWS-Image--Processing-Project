@@ -1,0 +1,25 @@
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+
+# Node.js
+**/node_modules/
+
+# Lambda deployment packages
+**/function.zip
+
+# Environment and secrets
+.env
+.env.*
+
+# IDE and operating system
+.vscode/
+.DS_Store
+Thumbs.db

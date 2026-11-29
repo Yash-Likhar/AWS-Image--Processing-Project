@@ -1,0 +1,4 @@
+project_name       = "image-processing"
+environment        = "dev"
+aws_region         = "ap-south-1"
+notification_email = "example@example.com"
