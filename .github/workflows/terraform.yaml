@@ -24,7 +24,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: cache Lambda Deployment Package 
+        uses: actions/cache@v6
+        id: lambda_cache
+        with:
+          path: image_processing_application/function.zip
+          key: lambda-package-node22-linux-amd64-${{ hashFiles('image_processing_application/src/**', 'image_processing_application/package.json', 'image_processing_application/package-lock.json') }}
+
       - name: Install Lambda-compatible dependencies
+        if: steps.lambda_cache.outputs.cache-hit != 'true'
         working-directory: ./image_processing_application
         run: |
           docker run --rm \
@@ -37,6 +45,7 @@ jobs:
 
       - name: Create Lambda ZIP package
         working-directory: ./image_processing_application
+        if: steps.lambda_cache.outputs.cache-hit != 'true'
         run: |
           zip -r function.zip src node_modules package.json
 
@@ -99,6 +108,9 @@ jobs:
       run:
         working-directory: ./terraform
 
+    outputs:
+      has_changes: ${{ steps.plan.outputs.has_changes }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -124,12 +136,30 @@ jobs:
         run: terraform init -input=false
 
       - name: Create Terraform Plan
+        id: plan
         env:
           TF_VAR_aws_region: ${{ vars.AWS_REGION }}
           TF_VAR_project_name: ${{ vars.PROJECT_NAME }}
           TF_VAR_environment: ${{ vars.ENVIRONMENT }}
           TF_VAR_notification_email: ${{ secrets.NOTIFICATION_EMAIL }}
-        run: terraform plan -input=false -out=tfplan > plan-output.txt
+        run: |
+          set +e
+          terraform plan -out=tfplan -input=false -detailed-exitcode > plan-output.txt
+          plan_exit_code=$?
+          set -e
+
+          if [ "$plan_exit_code" -eq 0 ]; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "No infrastructure changes detected."
+
+          elif [ "$plan_exit_code" -eq 2 ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "Infrastructure changes detected."
+
+          else
+            echo "Terraform plan failed with exit code $plan_exit_code"
+            exit "$plan_exit_code"
+          fi
 
       - name: Generate Full Terraform Plan Review
         run: |
@@ -151,7 +181,8 @@ jobs:
 
     needs: terraform-plan
 
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && needs.terraform-plan.outputs.has_changes == 'true'
 
     environment: production
 
