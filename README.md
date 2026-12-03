@@ -1,124 +1,135 @@
 # AWS Serverless Image Processing Pipeline
 
-A serverless image processing application built using AWS, Terraform, Node.js, and Sharp. The project automatically processes uploaded images, generates optimized versions and thumbnails, and handles invalid files through a rejection workflow.
+A serverless image-processing application built with **AWS, Terraform, Node.js 22, and Sharp**. The application processes images uploaded to Amazon S3, generates optimized images and thumbnails, and routes invalid files through a rejection and notification workflow.
+
+The project demonstrates event-driven AWS architecture, Infrastructure as Code, message-based processing, monitoring, and automated infrastructure management.
+
+> **CI/CD and deployment:** The GitHub Actions workflows, AWS OIDC setup, Terraform remote-state bootstrap, repository configuration, deployment procedure, and destroy procedure are documented separately in the [CI/CD and Deployment Guide](CI-CD-DEPLOYMENT.md).
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    A[User uploads image] --> B[Original S3 Bucket]
-    B -->|S3 Event| C[SQS Main Queue]
-    C --> D[Lambda - Node.js + Sharp]
-
-    D -->|Valid image| E[Image Optimization]
-    E --> F[Processed S3 Bucket]
-
-    D -->|Invalid image| G[Rejected Folder]
-    D -->|Publish notification| H[SNS Email]
-
-    C -->|Repeated failures| I[SQS DLQ]
-    I --> J[CloudWatch Alarm]
-    J --> H
+    A[User uploads file] --> B[Original S3 bucket<br/>uploads/ prefix]
+    B -->|ObjectCreated event| C[SQS main queue]
+    C --> D[Lambda<br/>Node.js 22 + Sharp]
+    D -->|Valid image| E[Validate and transform]
+    E --> F[Processed S3 bucket]
+    F --> G[optimized/ and thumbnails/]
+    D -->|Invalid or unsupported file| H[rejected/ prefix]
+    D -->|Rejection notification| I[SNS email]
+    C -->|Repeated processing failures| J[SQS dead-letter queue]
+    J --> K[CloudWatch alarm]
+    K --> I
 ```
 
-## Project Overview
+## Project overview
 
 The application uses an event-driven architecture:
 
 1. A user uploads an image to the original S3 bucket under the `uploads/` prefix.
-2. Amazon S3 sends an event notification to an SQS queue.
-3. AWS Lambda polls the queue and processes incoming messages.
-4. Sharp validates and processes supported images.
-5. Optimized images and thumbnails are saved to the processed S3 bucket.
-6. Invalid or unsupported files are copied to the `rejected/` folder.
-7. Amazon SNS sends email notifications when an invalid file is rejected.
-8. Failed messages can be moved to a Dead Letter Queue (DLQ), monitored by a CloudWatch alarm that sends an SNS notification.
+2. Amazon S3 sends an object-created event to the SQS main queue.
+3. AWS Lambda polls SQS and processes the event records.
+4. Sharp reads image metadata and validates the uploaded file.
+5. Valid images are resized and written to the processed S3 bucket.
+6. Invalid or unsupported files are copied to the `rejected/` prefix with rejection information in object metadata.
+7. Amazon SNS sends an email notification when an invalid file is rejected.
+8. Messages that repeatedly fail processing can be moved to the SQS dead-letter queue (DLQ). A CloudWatch alarm monitors visible DLQ messages and notifies the SNS topic.
 
-## AWS Services Used
+## AWS services
 
 | Service | Purpose |
 |---|---|
-| Amazon S3 | Stores original and processed images |
-| Amazon SQS | Buffers image-processing events |
-| SQS Dead Letter Queue | Stores messages that exceed the retry limit |
-| AWS Lambda | Runs the image-processing application |
-| AWS IAM | Manages permissions between AWS services |
-| Amazon SNS | Sends email notifications |
-| Amazon CloudWatch | Stores Lambda logs and monitors DLQ messages |
-| Terraform | Provisions AWS infrastructure |
+| Amazon S3 | Stores original uploads and processed images |
+| Amazon SQS | Buffers S3 event notifications and decouples image processing |
+| Amazon SQS DLQ | Holds messages that exceed the configured receive limit |
+| AWS Lambda | Runs the Node.js image-processing application |
+| AWS IAM | Controls permissions between AWS services |
+| Amazon SNS | Sends rejection and DLQ alarm email notifications |
+| Amazon CloudWatch | Stores Lambda logs and monitors DLQ message metrics |
+| Terraform | Provisions and manages the AWS infrastructure |
 
-## Technology Stack
+## Technology stack
 
-- **Node.js 22.x** – Lambda application runtime
-- **Sharp** – Image resizing, optimization, and thumbnail generation
-- **AWS SDK for JavaScript v3** – AWS service integration
-- **Terraform** – Infrastructure as Code
-- **Docker** – Builds dependencies compatible with the Lambda runtime
-- **Git and GitHub** – Source-code management
+- **Node.js 22.x** — Lambda application runtime
+- **Sharp** — image metadata inspection, resizing, and compression
+- **AWS SDK for JavaScript v3** — AWS service integration
+- **Terraform** — Infrastructure as Code
+- **Docker** — builds native dependencies compatible with the Lambda Linux runtime
+- **Git and GitHub** — source control
+- **GitHub Actions** — CI/CD automation (details in the [CI/CD and Deployment Guide](CI-CD-DEPLOYMENT.md))
+- **AWS OIDC** — short-lived AWS credentials for GitHub Actions
 
-## Image Processing Workflow
+## Image processing
 
-### Supported Image Formats
+### Supported formats
 
-- JPEG
-- PNG
-- WebP
-- HEIF / AVIF (supported through Sharp)
+The application accepts supported JPEG, PNG, WebP, and HEIF-family image inputs, including AVIF where recognized and supported by the installed Sharp/libvips build.
 
-### Image Validation
+### Validation
 
-The application performs validation before processing:
+The Lambda application performs checks before processing:
 
-- Maximum file size: 10 MB
-- Maximum pixel count: 40 million
-- Checks image metadata and format
-- Rejects unsupported or corrupted files
+- Maximum file size: **10 MB**
+- Maximum pixel count: **40 million pixels**
+- Image metadata and detected-format validation
+- Rejection of unsupported or corrupted files and files without usable dimensions
 
-### Image Transformations
+### Transformations
 
 For valid images, the application:
 
-- Resizes images within a maximum dimension of 1920 × 1920 pixels.
-- Converts optimized output to JPEG.
-- Generates thumbnails within a maximum dimension of 300 × 300 pixels.
-- Uses Sharp compression settings to reduce image size.
+- Resizes the optimized image within **1920 × 1920** pixels without enlarging smaller images.
+- Converts optimized output to JPEG using Sharp compression settings.
+- Generates a thumbnail within **300 × 300** pixels.
+- Writes optimized images and thumbnails to separate prefixes in the processed bucket.
 
-### Processed Bucket Structure
+### Processed bucket layout
 
 ```text
-Processed S3 Bucket
+processed S3 bucket/
 ├── optimized/
 ├── thumbnails/
 └── rejected/
 ```
 
-Invalid files are copied into the `rejected/` folder with rejection information stored in object metadata.
+Invalid files are copied under `rejected/`. Rejection information is stored in object metadata, and an SNS notification is published.
 
-## Error Handling and Monitoring
+## Error handling and monitoring
 
-- SQS provides buffering and retry handling.
-- Lambda uses partial batch failure reporting so failed messages can be retried independently.
-- Messages that exceed the configured receive limit are moved to the DLQ.
-- CloudWatch monitors visible DLQ messages.
-- SNS sends email notifications for rejected files and DLQ alerts.
+- SQS buffers events so image uploads do not invoke processing synchronously.
+- The Lambda event source mapping uses a batch size of **5** and partial batch failure reporting (`ReportBatchItemFailures`).
+- Failed records can be retried independently instead of retrying every record in a batch.
+- The main queue uses a dead-letter queue after the configured receive limit is exceeded (**3 receives** in the current configuration).
+- CloudWatch Logs stores Lambda execution logs.
+- A CloudWatch alarm monitors the number of visible messages in the DLQ.
+- SNS sends email notifications for rejected uploads and DLQ alarms.
 
 ## Infrastructure as Code
 
-Terraform provisions the AWS resources, including:
+Terraform provisions the application resources, including:
 
-- S3 buckets and security configurations
-- S3 event notifications
-- SQS queue and DLQ
-- SQS queue policies
-- Lambda function and IAM roles
+- Original and processed S3 buckets
+- S3 public-access blocks, ownership controls, encryption, versioning, and lifecycle configuration
+- S3-to-SQS event notification
+- Main SQS queue, DLQ, queue policy, and redrive configuration
+- Lambda function, execution role, and inline permissions policy
 - Lambda event source mapping
 - SNS topic and email subscription
-- CloudWatch log group and alarm
+- CloudWatch log group and DLQ alarm
 
-## Project Structure
+The current application configuration manages **26 AWS and supporting resources**. The count can change as the configuration evolves.
+
+The application uses an S3 remote backend for Terraform state. The backend bucket is a separate bootstrap resource and is not managed by the application Terraform state. It is retained when the application infrastructure is destroyed. See the [CI/CD and Deployment Guide](CI-CD-DEPLOYMENT.md) for the backend setup and safety details.
+
+## Repository structure
 
 ```text
-AWS-Image-Processing-Project/
+AWS-Image--Processing-Project/
+├── .github/
+│   └── workflows/
+│       ├── terraform.yaml
+│       └── terraform-destroy.yaml
 │
 ├── image_processing_application/
 │   ├── src/
@@ -127,11 +138,13 @@ AWS-Image-Processing-Project/
 │   └── package-lock.json
 │
 ├── terraform/
+│   ├── backend.tf
 │   ├── versions.tf
 │   ├── providers.tf
 │   ├── variables.tf
 │   ├── main.tf
 │   ├── s3-security.tf
+│   ├── s3-lifecycle.tf
 │   ├── s3-notifications.tf
 │   ├── sqs.tf
 │   ├── sqs-policy.tf
@@ -143,118 +156,37 @@ AWS-Image-Processing-Project/
 │   ├── outputs.tf
 │   └── terraform.tfvars.example
 │
-└── .gitignore
+├── .gitignore
+├── CI-CD-DEPLOYMENT.md
+└── README.md
 ```
 
-## Prerequisites
-
-- An active AWS account
-- AWS CLI configured with appropriate credentials
-- Terraform installed
-- Node.js and npm
-- Docker Desktop
-- Git
-
-## Deployment
-
-### 1. Clone the Repository
-
-```bash
-git clone https://github.com/Yash-Likhar/AWS-Image--Processing-Project.git
-cd AWS-Image--Processing-Project
-```
-
-### 2. Configure Terraform Variables
-
-Navigate to the Terraform directory:
-
-```bash
-cd terraform
-```
-
-Create your local variables file from the example:
-
-```bash
-cp terraform.tfvars.example terraform.tfvars
-```
-
-Update the values in `terraform.tfvars`, including your notification email address.
-
-### 3. Prepare the Lambda Deployment Package
-
-The Lambda application uses Node.js dependencies, including Sharp and AWS SDK packages.
-
-Build the deployment ZIP using the Docker-based dependency packaging workflow. Ensure that the ZIP contains the application source, `package.json`, and the required `node_modules` directory.
-
-The deployment package must be available at the path configured in `lambda.tf` before deploying the infrastructure.
-
-### 4. Initialize Terraform
-
-```bash
-terraform init
-```
-
-### 5. Validate the Configuration
-
-```bash
-terraform validate
-```
-
-### 6. Review the Infrastructure Plan
-
-```bash
-terraform plan
-```
-
-### 7. Deploy the Infrastructure
-
-```bash
-terraform apply
-```
-
-Review and approve the Terraform changes.
+The generated `function.zip`, `node_modules/`, local Terraform state, and actual `terraform.tfvars` file are intentionally not committed. The CI workflow builds or restores the Lambda ZIP and transfers it between jobs as an artifact.
 
 ## Testing
 
 1. Upload a supported image to the original S3 bucket under `uploads/`.
-2. Verify that the Lambda function processes the message.
-3. Check the processed S3 bucket for optimized images and thumbnails.
-4. Upload an unsupported file and verify that it appears under `rejected/`.
-5. Verify that the rejection email notification is received.
-6. Test DLQ monitoring by observing the CloudWatch alarm when messages reach the DLQ.
+2. Verify that the S3 event reaches the SQS main queue and that Lambda processes it.
+3. Check the processed bucket for optimized images and thumbnails.
+4. Upload an unsupported or corrupt file and verify that it appears under `rejected/` with rejection metadata.
+5. Verify that the rejection notification is received by email.
+6. For DLQ monitoring, use a controlled test that causes repeated message failures and verify the DLQ metric and CloudWatch alarm. Avoid testing with important data.
 
-## Security Considerations
+The image-processing flow has been manually smoke-tested by uploading an image and verifying the processed output in S3. Automated unit tests for the Node.js application are a possible future improvement.
 
-- S3 public access is blocked.
-- S3 server-side encryption is enabled.
-- S3 bucket ownership is configured with Bucket Owner Enforced.
-- IAM permissions follow resource-specific access policies.
-- Terraform state files, local variables files, and generated deployment packages are excluded from Git.
+## Security considerations
 
-## Project Status
+- Application S3 buckets block public access.
+- S3 server-side encryption is enabled and bucket ownership is set to Bucket owner enforced.
+- S3 versioning is enabled for application buckets.
+- IAM permissions are scoped to project resources where supported by the AWS API.
+- GitHub Actions obtains short-lived AWS credentials through OIDC; no long-lived AWS access keys are stored in GitHub.
+- The remote Terraform state bucket is separate from application infrastructure and is protected with encryption, versioning, and public-access blocks.
+- `.tfstate` files, actual `.tfvars` files, generated ZIP packages, `node_modules/`, and local secrets must not be committed.
+- Terraform state and plan files can contain sensitive values. Treat saved plan files and their text reviews as sensitive. Do not place credentials or secret values in Terraform outputs, logs, or resources unnecessarily.
 
-### Implemented
+More detail about CI/CD permissions, plan artifacts, OIDC, and repository security is in the [CI/CD and Deployment Guide](CI-CD-DEPLOYMENT.md).
 
-- AWS infrastructure provisioned using Terraform.
-- S3 to SQS event-driven integration.
-- Node.js Lambda image processing using Sharp.
-- Image optimization and thumbnail generation.
-- Invalid file rejection and SNS email notifications.
-- SQS Dead Letter Queue configuration.
-- CloudWatch alarm for DLQ monitoring.
-- SNS email notification for DLQ alerts.
-
-### Planned
-
-- GitHub Actions pipeline for Terraform validation, planning, and deployment.
-- AWS authentication through GitHub Actions OIDC.
-- Improved application testing and deployment automation.
-
-## Future Improvements
-
-- Automate infrastructure deployment using GitHub Actions.
-- Implement secure AWS authentication using OIDC.
-- Add automated testing for image validation and processing.
 
 ## Author
 
