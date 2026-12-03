@@ -21,7 +21,7 @@ resource "aws_s3_bucket" "images" {
 
   bucket = each.value
 
-  force_destroy = false
+  force_destroy = true
 
   tags = merge(local.common_tags, {
     Name       = each.value
