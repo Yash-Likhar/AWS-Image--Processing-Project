@@ -15,6 +15,9 @@ override.tf.json
 # Lambda deployment packages
 **/function.zip
 
+# Interview brief
+AWS_Serverless_Image_Processing_Interview_Brief.pdf
+
 # Environment and secrets
 .env
 .env.*
@@ -23,3 +26,4 @@ override.tf.json
 .vscode/
 .DS_Store
 Thumbs.db
+
